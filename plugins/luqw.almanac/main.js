@@ -12,8 +12,116 @@ const EVENT_KINDS = new Map([
 const INK = "#332720";
 const MUTED = "#715D50";
 const RED = "#A83E32";
-const GREEN = "#37604D";
 const PAPER = "#FAF1E3";
+const WORK = "#5B6470";
+const WORK_BG = "#E3E5E8";
+const FAINT = "#8A7566";
+
+// 农历（查表法）。数据表覆盖 1900-2100 年，原始数据来自香港天文台，
+// 十六进制压缩格式参考 jjonline/calendar.js。
+// 位含义：低 4 位 = 闰月月份（0 = 无闰月），bit16 = 闰月是否 30 天，
+// bit15..bit4 = 第 1..12 月是否 30 天（1 = 30 天，0 = 29 天）。
+const LUNAR_INFO = [
+    0x04bd8, 0x04ae0, 0x0a570, 0x054d5, 0x0d260, 0x0d950, 0x16554, 0x056a0, 0x09ad0, 0x055d2, // 1900-1909
+    0x04ae0, 0x0a5b6, 0x0a4d0, 0x0d250, 0x1d255, 0x0b540, 0x0d6a0, 0x0ada2, 0x095b0, 0x14977, // 1910-1919
+    0x04970, 0x0a4b0, 0x0b4b5, 0x06a50, 0x06d40, 0x1ab54, 0x02b60, 0x09570, 0x052f2, 0x04970, // 1920-1929
+    0x06566, 0x0d4a0, 0x0ea50, 0x06e95, 0x05ad0, 0x02b60, 0x186e3, 0x092e0, 0x1c8d7, 0x0c950, // 1930-1939
+    0x0d4a0, 0x1d8a6, 0x0b550, 0x056a0, 0x1a5b4, 0x025d0, 0x092d0, 0x0d2b2, 0x0a950, 0x0b557, // 1940-1949
+    0x06ca0, 0x0b550, 0x15355, 0x04da0, 0x0a5b0, 0x14573, 0x052b0, 0x0a9a8, 0x0e950, 0x06aa0, // 1950-1959
+    0x0aea6, 0x0ab50, 0x04b60, 0x0aae4, 0x0a570, 0x05260, 0x0f263, 0x0d950, 0x05b57, 0x056a0, // 1960-1969
+    0x096d0, 0x04dd5, 0x04ad0, 0x0a4d0, 0x0d4d4, 0x0d250, 0x0d558, 0x0b540, 0x0b6a0, 0x195a6, // 1970-1979
+    0x095b0, 0x049b0, 0x0a974, 0x0a4b0, 0x0b27a, 0x06a50, 0x06d40, 0x0af46, 0x0ab60, 0x09570, // 1980-1989
+    0x04af5, 0x04970, 0x064b0, 0x074a3, 0x0ea50, 0x06b58, 0x055c0, 0x0ab60, 0x096d5, 0x092e0, // 1990-1999
+    0x0c960, 0x0d954, 0x0d4a0, 0x0da50, 0x07552, 0x056a0, 0x0abb7, 0x025d0, 0x092d0, 0x0cab5, // 2000-2009
+    0x0a950, 0x0b4a0, 0x0baa4, 0x0ad50, 0x055d9, 0x04ba0, 0x0a5b0, 0x15176, 0x052b0, 0x0a930, // 2010-2019
+    0x07954, 0x06aa0, 0x0ad50, 0x05b52, 0x04b60, 0x0a6e6, 0x0a4e0, 0x0d260, 0x0ea65, 0x0d530, // 2020-2029
+    0x05aa0, 0x076a3, 0x096d0, 0x04afb, 0x04ad0, 0x0a4d0, 0x1d0b6, 0x0d250, 0x0d520, 0x0dd45, // 2030-2039
+    0x0b5a0, 0x056d0, 0x055b2, 0x049b0, 0x0a577, 0x0a4b0, 0x0aa50, 0x1b255, 0x06d20, 0x0ada0, // 2040-2049
+    0x14b63, 0x09370, 0x049f8, 0x04970, 0x064b0, 0x168a6, 0x0ea50, 0x06b20, 0x1a6c4, 0x0aae0, // 2050-2059
+    0x0a2e0, 0x0d2e3, 0x0c960, 0x0d557, 0x0d4a0, 0x0da50, 0x05d55, 0x056a0, 0x0a6d0, 0x055d4, // 2060-2069
+    0x052d0, 0x0a9b8, 0x0a950, 0x0b4a0, 0x0b6a6, 0x0ad50, 0x055a0, 0x0aba4, 0x0a5b0, 0x052b0, // 2070-2079
+    0x0b273, 0x06930, 0x07337, 0x06aa0, 0x0ad50, 0x14b55, 0x04b60, 0x0a570, 0x054e4, 0x0d160, // 2080-2089
+    0x0e968, 0x0d520, 0x0daa0, 0x16aa6, 0x056d0, 0x04ae0, 0x0a9d4, 0x0a2d0, 0x0d150, 0x0f252, // 2090-2099
+    0x0d520 // 2100
+];
+const LUNAR_MONTHS = ["", "正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"];
+const LUNAR_DAY_TENS = ["初", "十", "廿", "卅"];
+const LUNAR_DIGITS = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+
+function lunarLeapMonth(year) { return LUNAR_INFO[year - 1900] & 0xf; }
+
+function lunarLeapDays(year) {
+    return lunarLeapMonth(year) ? (LUNAR_INFO[year - 1900] & 0x10000 ? 30 : 29) : 0;
+}
+
+function lunarMonthDays(year, month) {
+    return LUNAR_INFO[year - 1900] & (0x10000 >> month) ? 30 : 29;
+}
+
+function lunarYearDays(year) {
+    let sum = 348;
+    for (let bit = 0x8000; bit > 0x8; bit >>= 1) sum += LUNAR_INFO[year - 1900] & bit ? 1 : 0;
+    return sum + lunarLeapDays(year);
+}
+
+// 公历日序号 -> 农历；超出 1900-01-31 ~ 2100-12-31 时返回 null。
+function lunarDate(day) {
+    const base = dayNumber("1900-01-31");
+    if (day < base || day > dayNumber("2100-12-31")) return null;
+    let offset = day - base;
+    let index = 1900;
+    let span = 0;
+    for (; index < 2101 && offset > 0; index++) {
+        span = lunarYearDays(index);
+        offset -= span;
+    }
+    if (offset < 0) {
+        offset += span;
+        index--;
+    }
+    const year = index;
+    const leap = lunarLeapMonth(year);
+    let isLeap = false;
+    for (index = 1; index < 13 && offset > 0; index++) {
+        if (leap > 0 && index === leap + 1 && !isLeap) {
+            index--;
+            isLeap = true;
+            span = lunarLeapDays(year);
+        } else {
+            span = lunarMonthDays(year, index);
+        }
+        if (isLeap && index === leap + 1) isLeap = false;
+        offset -= span;
+    }
+    if (offset === 0 && leap > 0 && index === leap + 1) {
+        if (isLeap) {
+            isLeap = false;
+        } else {
+            isLeap = true;
+            index--;
+        }
+    }
+    if (offset < 0) {
+        offset += span;
+        index--;
+    }
+    return {year, month: index, day: offset + 1, isLeap};
+}
+
+function lunarDayName(day) {
+    if (day === 10) return "初十";
+    if (day === 20) return "二十";
+    if (day === 30) return "三十";
+    return LUNAR_DAY_TENS[Math.floor((day - 1) / 10)] + LUNAR_DIGITS[day % 10];
+}
+
+// 形如「冬月初七」「闰六月」「除夕」；超出数据范围返回 null。
+function lunarLabel(day) {
+    const lunar = lunarDate(day);
+    if (!lunar) return null;
+    if (!lunar.isLeap && lunar.month === 12 && lunar.day === lunarMonthDays(lunar.year, 12)) return "除夕";
+    return (lunar.isLeap ? "闰" : "") + LUNAR_MONTHS[lunar.month] + "月" + lunarDayName(lunar.day);
+}
 
 function dayNumber(iso) {
     const ms = Date.parse(iso + "T00:00:00Z");
@@ -188,6 +296,11 @@ function drawPage(day, calendar, message) {
     const right = (value, x, y, size, fill) => text(value, x, y, size, fill, {align: "right"});
     const line = (x1, y1, x2, y2, stroke) => nodes.push({line: [x1, y1, x2, y2], stroke, width: 1});
     const heading = (value, x, y, width) => text(value, x, y, 13, INK, {weight: 700, max_width: width});
+    const badge = (x, y, kind) => {
+        const rest = kind === "holiday";
+        rect(x, y, 22, 20, rest ? "#F2DFD0" : WORK_BG, 10);
+        text(rest ? "休" : "班", x + 11, y + 14, 11, rest ? RED : WORK, {align: "center", weight: 700});
+    };
 
     const records = calendar?.events ?? [];
     const arrangements = records.filter(row => row.end > day && (row.kind === "holiday" || row.kind === "work"));
@@ -199,16 +312,20 @@ function drawPage(day, calendar, message) {
     rect(0, 0, 387, 276, PAPER, 14);
     rect(15, 14, 3, 18, RED, 1);
     heading(shortDate(day) + " · 周" + "日一二三四五六"[new Date(day * DAY).getUTCDay()], 25, 31, 155);
-    right("北京时间", 372, 31, 10, MUTED);
+    const lunar = lunarLabel(day);
+    right(dateParts(day).year + "年" + (lunar ? " · 农历" + lunar : ""), 372, 31, 10, MUTED);
+    const todayRows = records.filter(row => row.start <= day && day < row.end);
+    const todayKind = todayRows.some(row => row.kind === "work") ? "work"
+        : todayRows.some(row => row.kind === "holiday") ? "holiday" : null;
+    if (todayKind) badge(192, 15, todayKind);
     line(15, 42, 372, 42, "#E0CDB8");
 
     heading("放假与补班", 15, 64, 140);
+    if (arrangements.length > 3) right("共 " + arrangements.length + " 条", 200, 64, 10, MUTED);
     if (arrangements.length) {
         arrangements.slice(0, 3).forEach((row, index) => {
             const y = 80 + index * 31;
-            const rest = row.kind === "holiday";
-            rect(15, y - 7, 21, 20, rest ? "#F2DFD0" : "#DCE8DA", 4);
-            text(rest ? "休" : "班", 25.5, y + 7, 11, rest ? RED : GREEN, {align: "center", weight: 700});
+            badge(15, y - 7, row.kind);
             text(row.name, 43, y + 3, 12, INK, {max_width: 148});
             text(dateRange(row), 43, y + 16, 10, MUTED, {max_width: 148});
         });
@@ -218,10 +335,10 @@ function drawPage(day, calendar, message) {
 
     rect(210, 53, 162, 116, {linear: [[210, 53], [368, 168]], stops: [[0, "#B24D3B"], [1, "#873226"]]}, 11);
     const ornament = [
-        {circle: [348, 98, 26], stroke: "#FFE6CD40", width: 1},
-        {circle: [348, 98, 18], stroke: "#FFE6CD40", width: 1},
-        {circle: [348, 98, 5], fill: "#FFE6CD60"},
-        {path: "M301 156 Q330 119 377 139 M294 170 Q332 133 377 153", stroke: "#FFE6CD43", width: 1}
+        {circle: [348, 98, 26], stroke: "#FFE6CD80", width: 1},
+        {circle: [348, 98, 18], stroke: "#FFE6CD80", width: 1},
+        {circle: [348, 98, 5], fill: "#FFE6CDA0"},
+        {path: "M301 156 Q330 119 377 139 M294 170 Q332 133 377 153", stroke: "#FFE6CD66", width: 1}
     ];
     nodes.push({group: ornament, clip: [212, 57, 158, 108]});
     text("最近节气", 224, 76, 10, "#FFE4CD");
@@ -236,11 +353,12 @@ function drawPage(day, calendar, message) {
 
     line(15, 181, 372, 181, "#E0CDB8");
     heading("后续节气", 15, 200, 180);
+    if (terms.length > 4) right("共 " + (terms.length - 1) + " 个", 372, 200, 10, MUTED);
     const upcoming = terms.slice(1, 4);
     if (upcoming.length) {
         upcoming.forEach((row, index) => {
             const x = 15 + index * 121;
-            rect(x, 207, 114, 23, "#F0E2D1", 5);
+            rect(x, 207, 114, 23, "#EBDCC8", 5);
             text(row.name, x + 7, 223, 11);
             right(shortDate(row.start), x + 107, 223, 10, MUTED);
         });
@@ -249,9 +367,13 @@ function drawPage(day, calendar, message) {
     }
     if (festivals.length) {
         const first = festivals[0];
-        text("近日节日  " + first.name + " · " + shortDate(first.start), 15, 247, 10, MUTED, {max_width: 357});
+        const wait = first.start - day;
+        const statutory = records.some(row => row.kind === "holiday" && row.start <= first.start && first.start < row.end);
+        text("下一个节日  " + first.name + " · " + shortDate(first.start)
+            + (wait ? " · 还有 " + wait + " 天" : " · 今天")
+            + (statutory ? "" : " · 非假日"), 15, 247, 10, MUTED, {max_width: 357});
     }
-    text(message, 15, 265, 10, MUTED, {max_width: 357});
+    text(message, 15, 265, 10, FAINT, {max_width: 357});
     return {height: 276, nodes};
 }
 
@@ -263,8 +385,10 @@ function coverageMessage(snapshot, day) {
         : 0;
     const scheduleYear = lastYear(schedule);
     const termYear = lastYear(terms);
-    const coverage = (scheduleYear ? "放假安排至 " + scheduleYear + " 年" : "放假安排待更新")
-        + (termYear ? " · 节气至 " + termYear + " 年" : " · 节气待更新");
+    const coverage = scheduleYear && scheduleYear === termYear
+        ? "数据覆盖至 " + scheduleYear + " 年"
+        : (scheduleYear ? "放假安排至 " + scheduleYear + " 年" : "放假安排待更新")
+            + (termYear ? " · 节气至 " + termYear + " 年" : " · 节气待更新");
     const date = dateParts(day);
     const last = Math.min(scheduleYear || termYear, termYear || scheduleYear);
     if (date.year > last || (date.year === last && date.month === 12)) {
