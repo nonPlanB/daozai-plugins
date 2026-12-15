@@ -165,7 +165,7 @@ http://127.0.0.1:17359/status      ← plugin.json 里的 loopbackDefaultUrl
 
 ### 开机自启（把 bridge 做成常驻）
 
-`start_bridge.bat` 是"双击启动一次"的设计：它拉起 pythonw 后自己就退出了。想让它开机自动跑，得借助 **任务计划程序** 或 **服务包装器**。
+`start_bridge.bat` 是"双击启动一次"的设计：它用 `start ""` 拉起一个脱离的 Python 进程后自己就退出了（先试 pythonw，失败则回退 python）。想让它开机自动跑，得借助 **任务计划程序** 或 **服务包装器**。
 
 #### 先搞清楚三件事
 
@@ -186,8 +186,13 @@ http://127.0.0.1:17359/status      ← plugin.json 里的 loopbackDefaultUrl
 python -c "import sys, hid; print(sys.executable)"
 ```
 
-把结果里的 `python.exe` 换成 `pythonw.exe`（无控制台窗口；bridge 启动后还会 `FreeConsole()`，用 `python.exe` 也不会留黑窗口）。
-本机实测可用：`D:\Python\Python313\pythonw.exe`。
+**直接用 `python.exe`，不要用 `pythonw.exe`**：bridge 启动后第一件事就是调 `FreeConsole()`，
+用 `python.exe` 同样不会留黑窗口（实测日志 `console: before=… after=0 detached=True`）。
+本机可用：`D:\Python\Python313\python.exe`。
+
+> ⚠️ **本机 `pythonw.exe` 启动被拒**：CreateProcess 返回 Win32 错误 **786**（「管理员对该程序没有访问权限」），
+> `D:\Python\Python313` 和海星自带的两个 Python 都一样，疑似终端安全软件拦截 GUI 子系统程序。
+> 用 pythonw 建任务会直接失败（`LastTaskResult = 2147943186`，事件 203 指向 pythonw.exe），改用 `python.exe` 即可。
 
 > ⚠️ 如果解析出来的是 `D:\haixing\resources\app\vendor\python\`（海星客户端自带的 Python），
 > 建议改用独立安装的 Python 并单独 `pip install hidapi`——客户端升级或卸载会让这个路径失效，自启任务会跟着挂。
@@ -216,7 +221,7 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*acer_mc329
 2. **常规**：名称填 `DaozaiMouseBatteryBridge`；选「只在用户登录时运行」；勾选「以最高权限运行」
 3. **触发器** → 新建 → 开始任务选「登录时」→ 确定
 4. **操作** → 新建 → 操作「启动程序」
-   - 程序或脚本：`D:\Python\Python313\pythonw.exe`
+   - 程序或脚本：`D:\Python\Python313\python.exe`
    - 添加参数：`"E:\code\daozai-plugins\services\mouse-battery-bridge\bridge\acer_mc329_bridge.py"`（含引号）
    - 起始于：`E:\code\daozai-plugins\services\mouse-battery-bridge\bridge`
 5. **条件**：取消勾选「只有在计算机使用交流电源时才启动」（笔记本必改）
@@ -227,7 +232,7 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*acer_mc329
 
 ```powershell
 $bridge = "E:\code\daozai-plugins\services\mouse-battery-bridge\bridge"
-$py     = "D:\Python\Python313\pythonw.exe"
+$py     = "D:\Python\Python313\python.exe"
 $task   = "DaozaiMouseBatteryBridge"
 
 $action    = New-ScheduledTaskAction -Execute $py -Argument "`"$bridge\acer_mc329_bridge.py`"" -WorkingDirectory $bridge
@@ -244,7 +249,7 @@ Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Princi
 > `-ExecutionTimeLimit ([TimeSpan]::Zero)` 表示**不限时长**。不设的话任务有默认运行时长上限（通常 3 天），
 > 到点系统会把 bridge 杀掉，表现为"用了几天后插件突然显示桥接服务未启动"。
 
-**如果一定要跑 `start_bridge.bat` 而不是直接指向 pythonw.exe**
+**如果一定要跑 `start_bridge.bat` 而不是直接指向解释器**
 
 把上面的 `$action` 换成：
 
@@ -252,9 +257,9 @@ Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Princi
 $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$bridge\start_bridge.bat`"" -WorkingDirectory $bridge
 ```
 
-两个已知问题，所以更推荐直接指向 pythonw.exe：
+两个已知问题，所以更推荐直接指向解释器（`python.exe` + 脚本路径）：
 
-- bat 内部用 `start ""` 把 pythonw 拉成**脱离的子进程**，任务本身约 5–9 秒后（两次 `ping` + `curl` 自检）就显示"已完成"，
+- bat 内部用 `start ""` 把解释器拉成**脱离的子进程**，任务本身约 5–9 秒后（两次 `ping` + `curl` 自检）就显示"已完成"，
   之后任务状态不再反映 bridge 是否存活，出问题不好排查。
 - bat 的失败分支里有 `pause`（找不到带 hidapi 的解释器 / 自检失败时会等按键）。计划任务里没人按键，**任务会一直挂着**。
 
@@ -282,7 +287,7 @@ $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccou
 $nssm = "C:\nssm\nssm-2.24-101-g897c7ad\win64\nssm.exe"
 $bridge = "E:\code\daozai-plugins\services\mouse-battery-bridge\bridge"
 
-& $nssm install DaozaiMouseBatteryBridge "D:\Python\Python313\pythonw.exe" "$bridge\acer_mc329_bridge.py"
+& $nssm install DaozaiMouseBatteryBridge "D:\Python\Python313\python.exe" "$bridge\acer_mc329_bridge.py"
 & $nssm set DaozaiMouseBatteryBridge AppDirectory $bridge
 & $nssm set DaozaiMouseBatteryBridge Start SERVICE_AUTO_START
 & $nssm set DaozaiMouseBatteryBridge AppExit Default Restart
@@ -326,6 +331,7 @@ Unregister-ScheduledTask -TaskName DaozaiMouseBatteryBridge -Confirm:$false   # 
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
+| 任务失败，`LastTaskResult` = `2147943186`，事件 203 指向 `pythonw.exe` | pythonw 启动被拒（Win32 错误 786） | 动作里的解释器改成 `python.exe` |
 | 任务显示"正在运行"，插件却仍提示「桥接服务未启动」 | 进程卡在 Session 0 的 `MessageBoxW`，或端口没绑上 | 看 `bridge.log` 有没有 `FATAL`；改用方案 A |
 | 开机后没自动起来 | 触发器是「登录时」 | 登录后才会启动；要登录前就绪请用方案 B / C |
 | 新实例一启动就退出 | 17359 上已有实例（旧的手动实例） | 先停掉旧的，见「准备 2」 |
