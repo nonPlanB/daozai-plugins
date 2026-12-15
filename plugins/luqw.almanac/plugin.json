@@ -1,0 +1,36 @@
+{
+  "id": "luqw.almanac",
+  "name": "开放万年历",
+  "titleAccent": "万年历",
+  "author": "小唐",
+  "version": "1.0.0",
+  "api": 1,
+  "runtime": "js",
+  "entry": "main.js",
+  "cover": "cover.png",
+  "owner": "status",
+  "capabilities": ["status.page", "status.canvas", "calendar.marker", "island.pinned", "timer", "storage"],
+  "dataVersion": 1,
+  "permissions": {"source.read": "https"},
+  "refreshSeconds": 3600,
+  "network": {
+    "hosts": ["yangh9.github.io"],
+    "sources": [
+      {"key": "calendar", "url": "https://yangh9.github.io/ChinaCalendar/calendar_1.ics"}
+    ],
+    "minRefreshSeconds": 3600
+  },
+  "attribution": {
+    "label": "ChinaCalendar · YangH9",
+    "url": "https://yangh9.github.io/ChinaCalendar/calendar_1.ics"
+  },
+  "navigationIcon": {
+    "path": "M4 6H20V20H4Z M4 10H20 M8 4V8 M16 4V8 M8 15H11 M14 15H16",
+    "background": "#A83E32"
+  },
+  "settings": [],
+  "statusLayout": {
+    "components": [{"type": "canvas"}],
+    "style": {"accent": "#A83E32", "surface": "plain"}
+  }
+}

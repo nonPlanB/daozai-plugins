@@ -1,0 +1,3 @@
+# 插件文件按原样入库，不做任何行尾 / 编码转换。
+# 岛仔的 main.js、plugin.json 均为 UTF-8 无 BOM + LF，转成 CRLF 会破坏与源目录的逐字节一致性。
+* -text
