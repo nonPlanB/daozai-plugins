@@ -2,7 +2,7 @@
   "id": "luqw.mouse-battery",
   "name": "鼠标电量",
   "author": "小卢",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "runtime": "js",
   "entry": "main.js",
@@ -12,6 +12,7 @@
     "status.page",
     "status.canvas",
     "island.pinned",
+    "settings",
     "storage",
     "timer"
   ],
@@ -20,7 +21,28 @@
   },
   "loopbackDefaultUrl": "http://127.0.0.1:17359/status",
   "dataVersion": 1,
-  "settings": [],
+  "settings": [
+    {
+      "key": "island-display",
+      "label": "岛上显示方式",
+      "type": "choice",
+      "default": "both",
+      "choices": [
+        {
+          "value": "both",
+          "label": "进度条 + 数字"
+        },
+        {
+          "value": "number",
+          "label": "仅数字"
+        },
+        {
+          "value": "bar",
+          "label": "仅进度条"
+        }
+      ]
+    }
+  ],
   "refreshSeconds": 10,
   "statusLayout": {
     "components": [

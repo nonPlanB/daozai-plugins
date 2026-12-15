@@ -45,14 +45,14 @@ daozai-plugins/
 |---|---|---|
 | 插件 id | `luqw.almanac` | `luqw.mouse-battery` |
 | 作者 | 小唐 | 小卢 |
-| 版本 | 1.0.0 | 1.0.0 |
+| 版本 | 1.0.0 | 1.1.0 |
 | 运行时 | `js`（入口 `main.js`） | `js`（入口 `main.js`） |
 | 归属 | `status`（状态页） | `status`（状态页） |
 | 刷新间隔 | 3600 秒 | 10 秒 |
 | 数据源 | `https://yangh9.github.io/ChinaCalendar/calendar_1.ics` | `http://127.0.0.1:17359/status`（loopback） |
 | 权限 | `source.read: https` | `source.read: loopback` |
 | 常驻位 | 距下一个节气 N 天 | 电量胶囊 |
-| 能力 | `status.page` `status.canvas` `calendar.marker` `island.pinned` `timer` `storage` | `status.page` `status.canvas` `island.pinned` `storage` `timer` |
+| 能力 | `status.page` `status.canvas` `calendar.marker` `island.pinned` `timer` `storage` | `status.page` `status.canvas` `island.pinned` `settings` `storage` `timer` |
 
 ---
 
@@ -136,6 +136,25 @@ daozai-plugins/
 ## 鼠标电量 `luqw.mouse-battery`
 
 只显示鼠标电量的岛仔插件。状态页一行 + 常驻位单层胶囊。
+
+### 设置项
+
+| 设置 | 类型 | 默认 | 作用范围 |
+|---|---|---|---|
+| 岛上显示方式 | `choice`（分段控件） | 进度条 + 数字 | 只影响**岛上常驻胶囊**；功能页始终是「进度条 + 数字」 |
+
+| 选项 | 胶囊内容 | 声明宽度 / 未充电实测 / 充电实测 |
+|---|---|---|
+| 进度条 + 数字 | 图标 + 50px 进度条 + 百分比；充电时条与数字之间加闪电 | 104 / 104 / 104 |
+| 仅数字 | 图标 + 百分比；充电时数字**后**加闪电 | 58 / 48 / 57.2 |
+| 仅进度条 | 图标 + 进度条；充电时条后加闪电 | 78 / 70 / 77.4 |
+
+- 数值以**字符串**形式放在 `input.settings['island-display']`。宿主会保证给出合法值（没存过就给 `default`），
+  插件侧仍然兜底：任何不是 `number` / `bar` 的值都按 `both` 处理，旧缓存里没这个键也不会出错。
+- 数字一律**右对齐**在固定 x 上，所以胶囊宽度不会随「7% / 76% / 100%」跳动；
+  充电时闪电会使胶囊变宽（仅数字 / 仅进度条两种模式），拔掉就缩回去。
+- 进度条宽 50（不是 54）：数字右对齐在 102，而实测微软雅黑 9.5px 粗体的「100%」宽 26.4px，
+  左边缘落在 75.6；条缩短后闪电右边缘在 73.4，**充电到 100% 时数字不会压到闪电**（1.0.0 会压 1.8px）。
 
 ### 依赖：本机读取服务（bridge）⚠️
 
@@ -385,14 +404,20 @@ Unregister-ScheduledTask -TaskName DaozaiMouseBatteryBridge -Confirm:$false   # 
 
 | 规则 | 本插件取值 |
 |---|---|
-| 常驻画布高度 22–28 | 22（单行垂直居中，**不能再改成 11**） |
-| 常驻画布宽度 1–156 | 104 |
-| 常驻画布最多 60 个节点 | 5–6 |
+| 常驻画布高度**必须正好 22**（宿主判 `height != 22` 即报错） | 22（单行垂直居中，**不能再改成 11**） |
+| 常驻画布宽度 1–156 | 104 / 58 / 78（随显示方式） |
+| 常驻画布最多 60 个节点 | 3–6 |
+| 声明了 `settings` 就必须同时声明 `settings` 能力，否则清单无效 | 是 |
+| `choice` 需 2–6 项、value 唯一、`default` 必须是选项之一 | 3 项，default `both` |
 | `fit_width` 须为布尔 | `true` |
 | 画布最多 1500 个节点 / 嵌套 8 层 | 远低于上限 |
 | 文字节点必须有 `at` 和 `size`，颜色只能在 `fill`/`color` 里定义一次 | 是 |
 | 路径只支持 M L H V Q C Z，坐标 -2000~2000 | 是 |
 | 状态页布局 1–10 个组件 | 1 |
+
+`fit_width: true` 时宿主不是直接用声明宽度，而是**实测**：取所有节点右边缘的最大值 + 4，
+再以声明宽度为上限。所以声明宽度必须不小于内容最右边缘，否则多出来的部分会被裁掉；
+声明得偏大则无害，宿主会自动收缩。
 
 ### 已知限制
 

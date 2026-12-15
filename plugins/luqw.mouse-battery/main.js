@@ -2,6 +2,7 @@
 //
 // 数据来自本机桥接服务（source.read: loopback）：acer_mc329_bridge.py 读 2.4G 接收器后返回 JSON。
 // 只显示鼠标：状态页一行卡片，岛上常驻位单层胶囊（图标 + 电量条 + 百分比，充电加闪电）。
+// 岛上显示什么由设置「岛上显示方式」决定：进度条 + 数字（默认）、仅数字、仅进度条。
 // refresh 每次从头执行，需要跨次保存的内容放 storage。
 //
 // 改写自 Renly1994/xiaotang-daozai-plugins 的 mchose.g98v3-battery（MIT），去掉了键盘那一路。
@@ -125,32 +126,61 @@ function boltPath(x, y) {
     ' L' + (x + 0.6) + ' ' + (y + 6.2) + ' Z';
 }
 
-// 常驻胶囊：单层 —— 图标 + 条 + 数字（充电加闪电）
-// 宿主硬性要求「常驻画布高度须在 22 到 28 之间」（daozai 0.6.77 校验规则），
-// 低于 22 整个输出会被判为「状态数据格式无效」。所以高度固定 22，
+// 岛上显示方式：宿主保证给出合法值（没有这个键时给 default），
+// 这里仍然兜底，避免旧缓存或手工构造的输入里缺键。
+function islandMode(settings) {
+  var mode = settings && settings['island-display'];
+  return mode === 'number' || mode === 'bar' ? mode : 'both';
+}
+
+// 常驻胶囊：单层 —— 图标 + 可选的电量条 + 可选的数字（充电加闪电）
+// 显示方式来自设置 island-display：both（默认）/ number / bar。
+// 宿主规则（daozai 0.6.77）：常驻画布高度必须正好是 22，声明宽度须在 1 到 156 之间；
+// fit_width 为 true 时，宿主按「最右节点的右边缘 + 4」实测胶囊宽度，并以声明宽度为上限，
+// 所以声明宽度必须不小于内容最右边缘 + 4，否则多出来的部分会被裁掉。
 // 单行内容按 11px 的行高垂直居中（y = 5.5）。
-function pinnedCanvas(pct, stale, charging) {
+function pinnedCanvas(pct, stale, charging, mode) {
   var y = 5.5;
   var col = stale ? '$dim' : levelColor(pct);
+  var showBar = mode !== 'number';
+  var showNum = mode !== 'bar';
   var nodes = mouseGlyph(3.5, y + 0.2, col, 1);
-  nodes.push({ rect: [16, y + 4, 54, 4], r: 2, fill: '$track' });
-  if (pct !== null && pct > 0) {
-    nodes.push({ rect: [16, y + 4, 54 * pct / 100, 4], r: 2, fill: stale ? '$dim' : col });
+
+  if (showBar) {
+    // 进度条 50 宽（16–66）：右侧要给闪电和最宽的数字留间隙。
+    // 数字右对齐在 102，实测 9.5px 粗体「100%」宽 26.4px（微软雅黑），
+    // 左边缘落在 75.6；闪电占 6.2px，条缩短后闪电右边缘在 73.4，不会再压字。
+    nodes.push({ rect: [16, y + 4, 50, 4], r: 2, fill: '$track' });
+    if (pct !== null && pct > 0) {
+      nodes.push({ rect: [16, y + 4, 50 * pct / 100, 4], r: 2, fill: stale ? '$dim' : col });
+    }
   }
+
+  // 数字右对齐：右边缘固定，胶囊宽度才不会随「7% / 76% / 100%」跳动
+  var numX = showBar ? 102 : 44;
+  if (showNum) {
+    nodes.push({
+      text: pct === null ? '—' : (stale ? '旧' + pct : pct + '%'),
+      at: [numX, y + 9.3], size: 9.5, weight: 700, align: 'right',
+      fill: pct === null ? '$dim' : (stale ? '$dim' : col)
+    });
+  }
+
+  // 闪电只属于「正在充电」：有进度条时落在条与数字之间，只有数字时跟在数字后面，
+  // 这样无论数字多宽都压不到闪电
   if (charging && !stale) {
-    nodes.push({ path: boltPath(71.2, y + 1), fill: '$text' });
+    nodes.push({ path: boltPath(showBar ? 67.2 : numX + 3, y + 1), fill: '$text' });
   }
-  nodes.push({
-    text: pct === null ? '—' : (stale ? '旧' + pct : pct + '%'),
-    at: [102, y + 9.3], size: 9.5, weight: 700, align: 'right',
-    fill: pct === null ? '$dim' : (stale ? '$dim' : col)
-  });
-  return { width: 104, height: 22, fit_width: true, nodes: nodes };
+
+  // 声明宽度按「最右可能内容 + 4」给足，宿主实测后会自动收缩
+  var width = showBar ? (showNum ? 104 : 78) : 58;
+  return { width: width, height: 22, fit_width: true, nodes: nodes };
 }
 
 function refresh(input) {
   var source = input.source || {};
   var store = input.storage || {};
+  var mode = islandMode(input.settings);
   var parsed = parsePayload(source);
 
   if (source.status === 'unconfigured') {
@@ -165,7 +195,7 @@ function refresh(input) {
           { text: BRIDGE_HINT, at: [22, 88], size: 12, fill: '$accent' }
         ]
       },
-      pinned: { canvas: pinnedCanvas(null, true, false) },
+      pinned: { canvas: pinnedCanvas(null, true, false, mode) },
       storage: store
     };
   }
@@ -199,7 +229,7 @@ function refresh(input) {
           observed_at: Math.floor((store.at || Date.now()) / 1000)
         },
         canvas: pageCanvas({ battery: oldM, stale: true }, oldM, true, label, null),
-        pinned: { canvas: pinnedCanvas(oldM, true, false) },
+        pinned: { canvas: pinnedCanvas(oldM, true, false, mode) },
         storage: store
       };
     }
@@ -207,7 +237,7 @@ function refresh(input) {
     return {
       status: { state: 'offline', label: label, summary: summary },
       canvas: pageCanvas(null, null, true, label, null),
-      pinned: { canvas: pinnedCanvas(null, true, false) },
+      pinned: { canvas: pinnedCanvas(null, true, false, mode) },
       storage: store
     };
   }
@@ -255,7 +285,7 @@ function refresh(input) {
       observed_at: parsed.at ? Math.floor(parsed.at / 1000) : Math.floor(Date.now() / 1000)
     },
     canvas: pageCanvas(mouse, pct, stale, null, lowHint),
-    pinned: { canvas: pinnedCanvas(pct, stale, info.bolt) },
+    pinned: { canvas: pinnedCanvas(pct, stale, info.bolt, mode) },
     storage: nextStorage
   };
 }
