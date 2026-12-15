@@ -4,8 +4,9 @@
 
 两者都是**本地插件**（`from_market: false`），不走插件集市，安装方式为「开发者工具 → 安装本地插件」。
 
-> 本仓库只收录**插件包本身**（`plugin.json` + `main.js` + `cover.png`）。
-> 鼠标电量依赖的**本机读取服务（bridge）不属于插件包，未包含在本仓库**，详见 [鼠标电量](#鼠标电量-luqwmouse-battery) 一节。
+> `plugins/` 下是**插件包本身**（`plugin.json` + `main.js` + `cover.png`），岛仔只加载这三类文件。
+> 鼠标电量还依赖一个跑在岛仔之外的**本机读取服务（bridge）**，它不属于插件包，
+> 但已一并收录在 `services/mouse-battery-bridge/`，详见 [鼠标电量](#鼠标电量-luqwmouse-battery) 一节。
 
 ---
 
@@ -15,16 +16,25 @@
 daozai-plugins/
 ├── README.md
 ├── .gitignore
-└── plugins/
-    ├── luqw.almanac/            开放万年历
-    │   ├── plugin.json          插件清单
-    │   ├── main.js              插件逻辑
-    │   └── cover.png            封面
-    └── luqw.mouse-battery/      鼠标电量
-        ├── plugin.json          插件清单
-        ├── main.js              插件逻辑（状态页一行 + 常驻位单层胶囊）
-        ├── cover.png            封面
-        └── LICENSE              MIT
+├── .gitattributes
+├── plugins/                     岛仔加载的插件包
+│   ├── luqw.almanac/            开放万年历
+│   │   ├── plugin.json          插件清单
+│   │   ├── main.js              插件逻辑
+│   │   └── cover.png            封面
+│   └── luqw.mouse-battery/      鼠标电量
+│       ├── plugin.json          插件清单
+│       ├── main.js              插件逻辑（状态页一行 + 常驻位单层胶囊）
+│       ├── cover.png            封面
+│       └── LICENSE              MIT
+└── services/                    插件之外的配套程序（岛仔不加载）
+    └── mouse-battery-bridge/    鼠标电量的本机读取服务
+        ├── bridge/
+        │   ├── acer_mc329_bridge.py   读取服务（读 HID，只读查询）
+        │   ├── start_bridge.bat       双击后台启动
+        │   └── stop_bridge.bat        停止
+        └── tools/
+            └── make_cover.py          封面生成脚本（纯标准库）
 ```
 
 ---
@@ -123,19 +133,27 @@ daozai-plugins/
 http://127.0.0.1:17359/status      ← plugin.json 里的 loopbackDefaultUrl
 ```
 
-读取服务**不在本仓库**，原始工程位于 `D:\HaixingData\luqw\mouse-battery\`，其中：
+读取服务已收录在 `services/mouse-battery-bridge/`（原始工程 `D:\HaixingData\luqw\mouse-battery\`，逐字节拷贝）：
 
 | 文件 | 作用 |
 |---|---|
-| `bridge/acer_mc329_bridge.py` | 读取服务（读 HID，只读查询） |
+| `bridge/acer_mc329_bridge.py` | 读取服务（读 HID，只读查询），411 行 |
 | `bridge/start_bridge.bat` | 双击后台启动 |
-| `bridge/stop_bridge.bat` | 停止 |
-| `tools/make_cover.py` | 封面生成脚本 |
+| `bridge/stop_bridge.bat` | 停止（按进程名匹配，见下） |
+| `tools/make_cover.py` | 封面生成脚本，纯标准库，输出 1280×720 PNG |
+
+几个要知道的行为：
+
+- **路径全部相对**：`start_bridge.bat` 用 `cd /d "%~dp0"` + `"%~dp0acer_mc329_bridge.py"`，bridge 的日志路径由 `__file__` 推出，所以整个目录搬到任意位置都能跑
+- **日志位置**：运行后在 `bridge/` 同目录写 `bridge.log`（超过 256 KB 自动轮转为 `bridge.log.1`），已被 `.gitignore` 排除
+- **单实例**：启动时先探测 `http://127.0.0.1:17359/status`，已有服务在跑就记「已有实例在运行，本次退出」；端口被占用则弹窗报错。**本仓库这份和原工程那份互斥，同时只能有一个在跑**
+- **`stop_bridge.bat` 按进程名杀**：匹配命令行含 `acer_mc329_bridge` 的所有进程，也就是它会把**原工程那份**也一并停掉
+- **`make_cover.py` 用法**：`python tools/make_cover.py [输出路径]`，不带参数则写当前目录的 `cover.png`；只依赖标准库（`struct` / `zlib`），不需要 Pillow
 
 ### 安装步骤
 
 1. **装依赖**（只需一次）：`pip install hidapi`
-2. **启动读取服务**：双击 `bridge/start_bridge.bat`
+2. **启动读取服务**：双击 `services/mouse-battery-bridge/bridge/start_bridge.bat`
    自检：`curl http://127.0.0.1:17359/status`
    会弹一个黑色窗口并显示 `[OK]`，**可以直接关掉**，服务不受影响
    （桥接启动时会调 `FreeConsole()` 脱离控制台，日志里有 `console: before=… after=0 detached=True` 可核对）
@@ -187,7 +205,7 @@ http://127.0.0.1:17359/status      ← plugin.json 里的 loopbackDefaultUrl
 - 终端里看输出调试：`python acer_mc329_bridge.py --console`（不脱离控制台）。
   正常后台运行时**不要**加这个参数，否则关窗口会把服务一起关掉。
 - 后台模式下没有控制台，致命错误（缺 hidapi、端口被占用）会弹窗提示并写进 `bridge.log`。
-- 已有一个实例在跑时再启动会直接退出（日志记「已有实例在运行」），不会抢端口。
+- 已有一个实例在跑时再启动会直接退出（日志记「已有实例在运行」），不会抢端口——本仓库这份与原工程那份互斥；`stop_bridge.bat` 按进程名匹配，会把两份都停掉。
 - `charge_flag` 的取值含义厂商前端只透传不解释，0/1/2 是按常见约定映射的，充电状态建议实际充一次验证。
 - 鼠标休眠时接收器不回应，服务会保留上次读数并标 `stale`（插件显示「旧 77」并转灰），动一下鼠标即可恢复。
 - 浏览器打开 office.xcgaming.net 并连接设备时，两边会抢应答包，建议关掉那个标签页。
@@ -221,5 +239,6 @@ print(len(d["package"]["source"]))  # 缓存的 main.js 字符数，可与磁盘
 |---|---|---|
 | `luqw.almanac` | 源目录未附 LICENSE | 作者 **小唐**；本仓库仅作拷贝归档，版权归原作者 |
 | `luqw.mouse-battery` | [MIT](plugins/luqw.mouse-battery/LICENSE) | Copyright (c) 2026 **小卢**；`main.js` 衍生自 Renly1994 的 `mchose.g98v3-battery`（2025） |
+| `services/mouse-battery-bridge/` | 未单独附 LICENSE | 取自同一工程 `D:\HaixingData\luqw\mouse-battery\`，作者 **小卢**；本仓库仅作拷贝归档 |
 
 第三方数据：万年历订阅数据来自 [ChinaCalendar · YangH9](https://yangh9.github.io/ChinaCalendar/calendar_1.ics)，版权归其作者所有，本仓库不收录任何日历数据。
