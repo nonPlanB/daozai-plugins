@@ -163,6 +163,182 @@ http://127.0.0.1:17359/status      ← plugin.json 里的 loopbackDefaultUrl
 
 > 读取服务没启动时，插件显示「桥接服务未启动」；之前读到过数据的话会保留旧读数并标灰。
 
+### 开机自启（把 bridge 做成常驻）
+
+`start_bridge.bat` 是"双击启动一次"的设计：它拉起 pythonw 后自己就退出了。想让它开机自动跑，得借助 **任务计划程序** 或 **服务包装器**。
+
+#### 先搞清楚三件事
+
+1. **`.bat` 不能直接注册成 Windows 服务**。服务进程必须自己向服务控制管理器（SCM）报告状态，`cmd.exe` 不会做这件事，
+   所以 `sc create ... binPath= "cmd /c xxx.bat"` 这类写法启动时会报 **错误 1053（服务没有及时响应启动或控制请求）**，不要用。
+   要做成"真正的服务"，得用 NSSM 这类包装器（见方案 C）。
+2. **"登录时启动" ≠ "开机启动"**。前者在你登录桌面后才跑（在你的用户会话里，弹窗可见）；后者在登录前就跑
+   （Session 0，没有桌面，**弹窗看不见**）。日常台式机用前者就够。
+3. **bridge 出致命错误时会弹窗并阻塞**。`acer_mc329_bridge.py` 的 `_fatal()` 先写 `bridge.log`，再调
+   `MessageBoxW` 弹窗（缺 hidapi、端口被占用等）。在 Session 0 里这个对话框**看不见且永不返回**，
+   进程会卡死，表现为"任务显示在运行，但端口没起来"。这是方案 B / C 的主要风险。
+
+#### 准备 1：确认解释器绝对路径
+
+任务计划需要**绝对路径**。先找出哪个 Python 能 `import hid`：
+
+```powershell
+python -c "import sys, hid; print(sys.executable)"
+```
+
+把结果里的 `python.exe` 换成 `pythonw.exe`（无控制台窗口；bridge 启动后还会 `FreeConsole()`，用 `python.exe` 也不会留黑窗口）。
+本机实测可用：`D:\Python\Python313\pythonw.exe`。
+
+> ⚠️ 如果解析出来的是 `D:\haixing\resources\app\vendor\python\`（海星客户端自带的 Python），
+> 建议改用独立安装的 Python 并单独 `pip install hidapi`——客户端升级或卸载会让这个路径失效，自启任务会跟着挂。
+
+#### 准备 2：停掉正在跑的实例
+
+桥接是**单实例**的：17359 端口上已有服务时，新实例会记「已有实例在运行，本次退出」。配置自启前先停掉手动启动的那份：
+
+```powershell
+# 先看有哪些
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*acer_mc329_bridge*' } |
+  Select-Object ProcessId, CommandLine
+
+# 确认无误后停掉（等价于双击 bridge/stop_bridge.bat）
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*acer_mc329_bridge*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+#### 方案 A：任务计划程序 · 登录时启动（推荐）
+
+跑在你的用户会话里，弹窗可见，不会踩 Session 0 的坑。
+
+**图形界面**
+
+1. `Win+R` → `taskschd.msc` → 右侧「创建任务…」（**不是**「创建基本任务」）
+2. **常规**：名称填 `DaozaiMouseBatteryBridge`；选「只在用户登录时运行」；勾选「以最高权限运行」
+3. **触发器** → 新建 → 开始任务选「登录时」→ 确定
+4. **操作** → 新建 → 操作「启动程序」
+   - 程序或脚本：`D:\Python\Python313\pythonw.exe`
+   - 添加参数：`"E:\code\daozai-plugins\services\mouse-battery-bridge\bridge\acer_mc329_bridge.py"`（含引号）
+   - 起始于：`E:\code\daozai-plugins\services\mouse-battery-bridge\bridge`
+5. **条件**：取消勾选「只有在计算机使用交流电源时才启动」（笔记本必改）
+6. **设置**：取消勾选「如果任务运行时间超过以下时间，停止任务」；勾选「如果错过计划开始时间，则尽快启动任务」
+7. 确定 → 任务列表里右键「运行」验证
+
+**PowerShell 一键创建**（管理员 PowerShell）
+
+```powershell
+$bridge = "E:\code\daozai-plugins\services\mouse-battery-bridge\bridge"
+$py     = "D:\Python\Python313\pythonw.exe"
+$task   = "DaozaiMouseBatteryBridge"
+
+$action    = New-ScheduledTaskAction -Execute $py -Argument "`"$bridge\acer_mc329_bridge.py`"" -WorkingDirectory $bridge
+$trigger   = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+$settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+
+Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
+    -Description "鼠标电量桥接（岛仔插件 luqw.mouse-battery）"
+```
+
+> `-ExecutionTimeLimit ([TimeSpan]::Zero)` 表示**不限时长**。不设的话任务有默认运行时长上限（通常 3 天），
+> 到点系统会把 bridge 杀掉，表现为"用了几天后插件突然显示桥接服务未启动"。
+
+**如果一定要跑 `start_bridge.bat` 而不是直接指向 pythonw.exe**
+
+把上面的 `$action` 换成：
+
+```powershell
+$action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$bridge\start_bridge.bat`"" -WorkingDirectory $bridge
+```
+
+两个已知问题，所以更推荐直接指向 pythonw.exe：
+
+- bat 内部用 `start ""` 把 pythonw 拉成**脱离的子进程**，任务本身约 5–9 秒后（两次 `ping` + `curl` 自检）就显示"已完成"，
+  之后任务状态不再反映 bridge 是否存活，出问题不好排查。
+- bat 的失败分支里有 `pause`（找不到带 hidapi 的解释器 / 自检失败时会等按键）。计划任务里没人按键，**任务会一直挂着**。
+
+#### 方案 B：任务计划程序 · 开机启动（登录前就绪）
+
+和方案 A 只差触发器和运行账户：
+
+```powershell
+$trigger   = New-ScheduledTaskTrigger -AtStartup -RandomDelay (New-TimeSpan -Seconds 30)
+$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+```
+
+- 30 秒随机延迟是让 USB 接收器先完成枚举（bridge 找不到设备时不会退出，只会在 `/status` 里报错，所以延迟不是硬性要求，但能少一次无效轮询）
+- SYSTEM 账户需要对 bridge 目录有**写权限**（要写 `bridge.log`）。本地磁盘一般没问题；如果仓库放在 `C:\Program Files` 这类目录要先授权
+- **风险**：SYSTEM 跑在 Session 0，bridge 出致命错误时的 `MessageBoxW` 看不见且不返回 → 进程卡死。
+  上线前先确认 hidapi 装好、17359 没被占用
+
+#### 方案 C：NSSM 注册成真正的 Windows 服务
+
+1. 下载 NSSM：<https://nssm.cc/download>。稳定版是 **2.24**（2014-08-31）；
+   官方页面注明 **Windows 10 Creators Update 及更新系统建议用预发布版 2.24-101-g897c7ad**，否则服务可能启动失败
+2. 解压，管理员 PowerShell 执行（路径按实际改）：
+
+```powershell
+$nssm = "C:\nssm\nssm-2.24-101-g897c7ad\win64\nssm.exe"
+$bridge = "E:\code\daozai-plugins\services\mouse-battery-bridge\bridge"
+
+& $nssm install DaozaiMouseBatteryBridge "D:\Python\Python313\pythonw.exe" "$bridge\acer_mc329_bridge.py"
+& $nssm set DaozaiMouseBatteryBridge AppDirectory $bridge
+& $nssm set DaozaiMouseBatteryBridge Start SERVICE_AUTO_START
+& $nssm set DaozaiMouseBatteryBridge AppExit Default Restart
+& $nssm start DaozaiMouseBatteryBridge
+```
+
+也可以 `& $nssm install DaozaiMouseBatteryBridge`（不带参数）打开图形界面，在 Application 页填 Path / Arguments / Startup directory。
+
+卸载：
+
+```powershell
+& $nssm stop DaozaiMouseBatteryBridge
+& $nssm remove DaozaiMouseBatteryBridge confirm
+```
+
+装好后在 `services.msc` 里就能像普通服务一样启停。**注意它同样跑在 Session 0**，方案 B 的弹窗风险一样存在。
+
+#### 验证
+
+```powershell
+# 1. 端口有没有起来
+curl http://127.0.0.1:17359/status
+
+# 2. 任务状态（方案 A / B）
+Get-ScheduledTask -TaskName DaozaiMouseBatteryBridge | Select-Object TaskName, State
+Get-ScheduledTaskInfo -TaskName DaozaiMouseBatteryBridge | Select-Object LastRunTime, LastTaskResult   # LastTaskResult = 0 即成功
+
+# 3. 日志（bridge 自己写的）
+Get-Content "E:\code\daozai-plugins\services\mouse-battery-bridge\bridge\bridge.log" -Tail 20
+```
+
+#### 停用 / 卸载（方案 A / B）
+
+```powershell
+Stop-ScheduledTask      -TaskName DaozaiMouseBatteryBridge                    # 停本次运行
+Disable-ScheduledTask   -TaskName DaozaiMouseBatteryBridge                    # 保留配置但不再自启
+Unregister-ScheduledTask -TaskName DaozaiMouseBatteryBridge -Confirm:$false   # 彻底删除
+```
+
+#### 常见问题
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 任务显示"正在运行"，插件却仍提示「桥接服务未启动」 | 进程卡在 Session 0 的 `MessageBoxW`，或端口没绑上 | 看 `bridge.log` 有没有 `FATAL`；改用方案 A |
+| 开机后没自动起来 | 触发器是「登录时」 | 登录后才会启动；要登录前就绪请用方案 B / C |
+| 新实例一启动就退出 | 17359 上已有实例（旧的手动实例） | 先停掉旧的，见「准备 2」 |
+| 报错误 1053 / 服务启动失败 | 用了 `sc create` 指向 `.bat` | `.bat` 不能直接当服务，改用方案 A 或 C |
+| `bridge.log` 根本没写出来 | 运行账户对 bridge 目录无写权限 | 授权目录，或把运行账户改回当前用户 |
+| 跑几天后插件突然显示「桥接服务未启动」 | 任务被默认运行时长上限杀掉 | `-ExecutionTimeLimit ([TimeSpan]::Zero)` |
+| 鼠标休眠后显示「旧 77」并转灰 | 正常行为，接收器休眠不回包 | 动一下鼠标即可恢复 |
+
+> 想彻底消除 Session 0 的弹窗风险，可以给 bridge 加一个 `--no-dialog` 开关（致命错误只写日志、不弹窗）。
+> 当前代码**没有**这个开关，需要的话可以加。
+
+---
+
 ### 设备与协议（逆向自厂商网页驱动 office.xcgaming.net）
 
 - 设备：宏碁 MC329 · 2.4G，VID `0x248A` / PID `0x5C2F`，产品名 `Wireless-Receiver`，设备号 `ZN29`
