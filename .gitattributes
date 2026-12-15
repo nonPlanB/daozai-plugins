@@ -1,3 +1,12 @@
-# 插件文件按原样入库，不做任何行尾 / 编码转换。
-# 岛仔的 main.js、plugin.json 均为 UTF-8 无 BOM + LF，转成 CRLF 会破坏与源目录的逐字节一致性。
-* -text
+# 文本文件：仓库内统一 LF，检出也是 LF，保留逐行 diff
+*.js            text eol=lf
+*.json          text eol=lf
+*.md            text eol=lf
+*.txt           text eol=lf
+LICENSE         text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+
+# 二进制文件：原样存取，不做行尾转换，也不做文本 diff / merge
+*.png  binary
+*.zip  binary
